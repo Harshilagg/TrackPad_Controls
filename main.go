@@ -106,7 +106,8 @@ func main() {
 	flag.Parse()
 	log.SetFlags(log.Ltime)
 
-	bundled := inAppBundle()
+	// Started from Finder or Explorer rather than a terminal.
+	bundled := !*monitor && !*dry && !*initCfg && startedAsApp()
 	fatal := func(err error) {
 		if bundled { // no terminal to print to
 			showAlert(err.Error())
@@ -174,6 +175,9 @@ func main() {
 
 	quit := func() {
 		p.FreeCursor()
+		if d, ok := a.desk.(interface{ Close() }); ok {
+			d.Close()
+		}
 		os.Exit(0)
 	}
 	url := ""
@@ -199,7 +203,7 @@ func main() {
 	if ln != nil {
 		log.Printf("settings: %s", url)
 		go func() { log.Printf("settings window stopped: %v", http.Serve(ln, a.handler(ln.Addr().String()))) }()
-		// The app lives in the menu bar, so it only opens the page the first time.
+		// The app lives in the menu bar or taskbar, so it only opens the page the first time.
 		if !*noOpen && (!bundled || firstRun) {
 			openBrowser(url)
 		}

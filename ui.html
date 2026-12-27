@@ -431,7 +431,6 @@ async function load() {
   const same = conf && JSON.stringify(conf) === JSON.stringify(s.config);
   ({ defaults, path, mode } = s);
   $('showRow').hidden = !s.overlay;
-  for (const o of document.querySelectorAll('option[value^=mic]')) o.hidden = !s.mic;
   document.querySelector('option[value=shortcut]').hidden = !s.shortcuts;
   document.documentElement.style.setProperty('--aspect', s.aspect);
   if (!same) {

@@ -164,14 +164,6 @@ func (l *linux) Run(onFrame func([]Touch)) error {
 	}
 }
 
-func command(name string, args ...string) error {
-	out, err := exec.Command(name, args...).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("%s: %w %s", name, err, strings.TrimSpace(string(out)))
-	}
-	return nil
-}
-
 func (l *linux) Volume(steps int) error {
 	sign, n := "+", steps*2
 	if n < 0 {
@@ -181,6 +173,30 @@ func (l *linux) Volume(steps int) error {
 		return command("wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", fmt.Sprintf("%d%%%s", n, sign))
 	}
 	return command("pactl", "set-sink-volume", "@DEFAULT_SINK@", fmt.Sprintf("%s%d%%", sign, n))
+}
+
+func (l *linux) Mic(steps int) error {
+	if _, err := exec.LookPath("wpctl"); err == nil {
+		sign, n := "+", steps*2
+		if n < 0 {
+			sign, n = "-", -n
+		}
+		return command("wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SOURCE@", fmt.Sprintf("%d%%%s", n, sign))
+	}
+	return command("pactl", "set-source-volume", "@DEFAULT_SOURCE@", fmt.Sprintf("%+d%%", steps*2))
+}
+
+func (l *linux) ToggleMute(mic bool) error {
+	if _, err := exec.LookPath("wpctl"); err == nil {
+		if mic {
+			return command("wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle")
+		}
+		return command("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle")
+	}
+	if mic {
+		return command("pactl", "set-source-mute", "@DEFAULT_SOURCE@", "toggle")
+	}
+	return command("pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle")
 }
 
 func (l *linux) Brightness(steps int) error {
@@ -215,6 +231,10 @@ func (l *linux) Brightness(steps int) error {
 	return command("busctl", "call", "org.freedesktop.login1", "/org/freedesktop/login1/session/auto",
 		"org.freedesktop.login1.Session", "SetBrightness", "ssu", "backlight", filepath.Base(dirs[0]), strconv.Itoa(v))
 }
+
+func (l *linux) OpenApp(name string) error { return command("gtk-launch", name) }
+
+func (l *linux) RunShortcut(string) error { return errors.New("Shortcuts are only on a Mac") }
 
 func (l *linux) Track(next bool) error {
 	if next {

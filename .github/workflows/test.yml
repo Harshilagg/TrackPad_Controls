@@ -1,0 +1,36 @@
+name: test
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test -v ./...
+      - run: go build -o padzones.exe .
+        if: runner.os == 'Windows'
+      - name: Starts and explains that there is no touchpad
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          out=$(./padzones.exe -no-open 2>&1 || true)
+          echo "$out"
+          grep -q "no Precision Touchpad found" <<< "$out"
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: padzones-windows
+          path: padzones.exe

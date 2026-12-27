@@ -3,13 +3,14 @@ package main
 import (
 	"errors"
 	"fmt"
+	"log"
 	"math"
+	"os/exec"
 	"sync"
 	"time"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
-	"github.com/ebitengine/purego/objc"
 )
 
 // mtTouch mirrors the undocumented MultitouchSupport contact struct (96 bytes).
@@ -47,6 +48,9 @@ var (
 	mtDeviceCreateList func() uintptr
 	mtRegister         func(dev, cb uintptr)
 	mtStart            func(dev uintptr, mode int32) int32
+	mtUnregister       func(dev, cb uintptr)
+	mtStop             func(dev uintptr) int32
+	mtDimensions       func(dev uintptr, w, h *int32) int32
 	cfArrayGetCount    func(uintptr) int
 	cfArrayGetValue    func(uintptr, int) uintptr
 	cfRelease          func(uintptr)
@@ -54,22 +58,26 @@ var (
 	audioGet func(obj uint32, a *propAddr, qs uint32, q uintptr, size *uint32, data unsafe.Pointer) int32
 	audioSet func(obj uint32, a *propAddr, qs uint32, q uintptr, size uint32, data unsafe.Pointer) int32
 
-	cgMainDisplay    func() uint32
-	dsGetBrightness  func(display uint32, v *float32) int32
-	dsSetBrightness  func(display uint32, v float32) int32
-	cgEventCreate    func(uintptr) uintptr
-	cgEventLocation  func(uintptr) point
-	cgWarp           func(point) int32
-	cgAssociate      func(int32) int32
-	cgEventPost      func(tap uint32, ev uintptr)
-	cgSecondsSince   func(state int32, eventType uint32) float64
-	axProcessTrusted func() bool
+	cgMainDisplay   func() uint32
+	dsGetBrightness func(display uint32, v *float32) int32
+	dsSetBrightness func(display uint32, v float32) int32
+	cgEventCreate   func(uintptr) uintptr
+	cgEventLocation func(uintptr) point
+	cgWarp          func(point) int32
+	cgAssociate     func(int32) int32
+	cgSecondsSince  func(state int32, eventType uint32) float64
 )
 
 type mac struct {
 	mu   sync.Mutex
 	held bool
 	at   point
+
+	before  map[audioDevice]float32 // levels to restore, for devices with no mute switch
+	desk    *desktop                // menu bar and on-screen level, nil if unused
+	frames  uintptr                 // touch callback
+	onFrame func([]Touch)
+	devices []uintptr
 }
 
 func newPlatform() (p Platform, err error) {
@@ -91,13 +99,16 @@ func newPlatform() (p Platform, err error) {
 	cf := open(fw + "CoreFoundation.framework/CoreFoundation")
 	cg := open(fw + "ApplicationServices.framework/ApplicationServices")
 	ca := open(fw + "CoreAudio.framework/CoreAudio")
-	open(fw + "AudioToolbox.framework/AudioToolbox") // provides the virtual main volume
 	open(fw + "AppKit.framework/AppKit")
+	open(fw + "AudioToolbox.framework/AudioToolbox") // provides the virtual main volume
 
 	reg := purego.RegisterLibFunc
 	reg(&mtDeviceCreateList, mt, "MTDeviceCreateList")
 	reg(&mtRegister, mt, "MTRegisterContactFrameCallback")
 	reg(&mtStart, mt, "MTDeviceStart")
+	reg(&mtUnregister, mt, "MTUnregisterContactFrameCallback")
+	reg(&mtStop, mt, "MTDeviceStop")
+	reg(&mtDimensions, mt, "MTDeviceGetSensorSurfaceDimensions")
 	reg(&cfArrayGetCount, cf, "CFArrayGetCount")
 	reg(&cfArrayGetValue, cf, "CFArrayGetValueAtIndex")
 	reg(&cfRelease, cf, "CFRelease")
@@ -110,17 +121,13 @@ func newPlatform() (p Platform, err error) {
 	reg(&cgEventLocation, cg, "CGEventGetLocation")
 	reg(&cgWarp, cg, "CGWarpMouseCursorPosition")
 	reg(&cgAssociate, cg, "CGAssociateMouseAndMouseCursorPosition")
-	reg(&cgEventPost, cg, "CGEventPost")
 	reg(&cgSecondsSince, cg, "CGEventSourceSecondsSinceLastEventType")
-	reg(&axProcessTrusted, cg, "AXIsProcessTrusted")
-	return &mac{}, nil
+	return &mac{before: map[audioDevice]float32{}}, nil
 }
 
 func (m *mac) Run(onFrame func([]Touch)) error {
-	if !axProcessTrusted() {
-		fmt.Println("note: track skipping needs System Settings > Privacy & Security > Accessibility > your terminal app")
-	}
-	cb := purego.NewCallback(func(dev uintptr, data unsafe.Pointer, n int32, ts float64, frame int32) int32 {
+	m.onFrame = onFrame
+	m.frames = purego.NewCallback(func(dev uintptr, data unsafe.Pointer, n int32, ts float64, frame int32) int32 {
 		var out []Touch
 		if data != nil && n > 0 {
 			for _, t := range unsafe.Slice((*mtTouch)(data), int(n)) {
@@ -132,38 +139,167 @@ func (m *mac) Run(onFrame func([]Touch)) error {
 		onFrame(out)
 		return 0
 	})
-	list := mtDeviceCreateList() // kept for the life of the process
+	if err := m.startDevices(); err != nil {
+		return err
+	}
+	if m.desk != nil {
+		m.desk.run()
+	}
+	select {}
+}
+
+func (m *mac) startDevices() error {
+	list := mtDeviceCreateList() // kept: the devices belong to it
 	if list == 0 || cfArrayGetCount(list) == 0 {
 		return errors.New("no trackpad found")
 	}
 	for i := 0; i < cfArrayGetCount(list); i++ {
 		d := cfArrayGetValue(list, i)
-		mtRegister(d, cb)
+		mtRegister(d, m.frames)
 		mtStart(d, 0)
+		m.devices = append(m.devices, d)
 	}
-	select {}
+	return nil
+}
+
+// restart reconnects after sleep, when macOS can stop sending touches.
+func (m *mac) restart() {
+	for _, d := range m.devices {
+		mtUnregister(d, m.frames)
+		mtStop(d)
+	}
+	m.devices = nil
+	m.onFrame(nil) // whatever was in progress is over
+	if err := m.startDevices(); err != nil {
+		log.Print(err)
+	}
 }
 
 func clamp(v float32) float32 { return float32(math.Max(0, math.Min(1, float64(v)))) }
 
-func (m *mac) Volume(steps int) error {
-	var dev uint32
-	size := uint32(4)
-	a := propAddr{fourCC("dOut"), fourCC("glob"), 0}
-	if e := audioGet(1, &a, 0, 0, &size, unsafe.Pointer(&dev)); e != 0 {
-		return fmt.Errorf("no output device (%d)", e)
+// audioDevice is the current sound output, or the current microphone.
+type audioDevice struct{ id, scope uint32 }
+
+func defaultDevice(mic bool) (audioDevice, error) {
+	d, sel, name := audioDevice{scope: fourCC("outp")}, "dOut", "sound output"
+	if mic {
+		d.scope, sel, name = fourCC("inpt"), "dIn ", "microphone"
 	}
-	var v float32
-	size = 4
-	a = propAddr{fourCC("vmvc"), fourCC("outp"), 0}
-	if e := audioGet(dev, &a, 0, 0, &size, unsafe.Pointer(&v)); e != 0 {
-		return fmt.Errorf("this output has no software volume (%d)", e)
+	size, a := uint32(4), propAddr{fourCC(sel), fourCC("glob"), 0}
+	if e := audioGet(1, &a, 0, 0, &size, unsafe.Pointer(&d.id)); e != 0 || d.id == 0 {
+		return d, fmt.Errorf("no %s found", name)
 	}
-	v = clamp(v + 0.02*float32(steps))
-	if e := audioSet(dev, &a, 0, 0, 4, unsafe.Pointer(&v)); e != 0 {
-		return fmt.Errorf("could not set volume (%d)", e)
+	return d, nil
+}
+
+func (d audioDevice) level() (v float32, err error) {
+	size, a := uint32(4), propAddr{fourCC("vmvc"), d.scope, 0}
+	if e := audioGet(d.id, &a, 0, 0, &size, unsafe.Pointer(&v)); e != 0 {
+		return 0, fmt.Errorf("this device has no software level (%d)", e)
+	}
+	return v, nil
+}
+
+func (d audioDevice) setLevel(v float32) error {
+	a := propAddr{fourCC("vmvc"), d.scope, 0}
+	if e := audioSet(d.id, &a, 0, 0, 4, unsafe.Pointer(&v)); e != 0 {
+		return fmt.Errorf("could not set the level (%d)", e)
 	}
 	return nil
+}
+
+// mute reads the device's own mute switch; ok is false if it has none.
+func (d audioDevice) mute() (on, ok bool) {
+	var v uint32
+	size, a := uint32(4), propAddr{fourCC("mute"), d.scope, 0}
+	e := audioGet(d.id, &a, 0, 0, &size, unsafe.Pointer(&v))
+	return v != 0, e == 0
+}
+
+func (d audioDevice) setMute(on bool) bool {
+	var v uint32
+	if on {
+		v = 1
+	}
+	a := propAddr{fourCC("mute"), d.scope, 0}
+	return audioSet(d.id, &a, 0, 0, 4, unsafe.Pointer(&v)) == 0
+}
+
+func (m *mac) Volume(steps int) error {
+	d, err := defaultDevice(false)
+	if err != nil {
+		return err
+	}
+	if on, _ := d.mute(); on && steps > 0 { // like the volume keys
+		d.setMute(false)
+	}
+	return nudge(d, steps)
+}
+
+// Mic never unmutes by itself, so a stray slide cannot open the microphone.
+func (m *mac) Mic(steps int) error {
+	d, err := defaultDevice(true)
+	if err != nil {
+		return err
+	}
+	if on, _ := m.Muted("mic"); on {
+		return errors.New("muted, double-tap to unmute")
+	}
+	return nudge(d, steps)
+}
+
+func nudge(d audioDevice, steps int) error {
+	v, err := d.level()
+	if err != nil {
+		return err
+	}
+	return d.setLevel(clamp(v + 0.02*float32(steps)))
+}
+
+// ToggleMute uses the device's mute switch. Without one it sets the level to
+// zero and puts the old level back afterwards.
+func (m *mac) ToggleMute(mic bool) error {
+	d, err := defaultDevice(mic)
+	if err != nil {
+		return err
+	}
+	if on, ok := d.mute(); ok && d.setMute(!on) {
+		return nil
+	}
+	v, err := d.level()
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	old, saved := m.before[d]
+	if saved && v == 0 {
+		delete(m.before, d)
+		return d.setLevel(old)
+	}
+	if v == 0 {
+		return errors.New("already at zero")
+	}
+	m.before[d] = v
+	return d.setLevel(0)
+}
+
+func (m *mac) Muted(action string) (on, ok bool) {
+	if action != "volume" && action != "mic" {
+		return false, false
+	}
+	d, err := defaultDevice(action == "mic")
+	if err != nil {
+		return false, false
+	}
+	if on, _ := d.mute(); on {
+		return true, true
+	}
+	v, err := d.level()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, saved := m.before[d]
+	return saved && v == 0, err == nil
 }
 
 func (m *mac) Brightness(steps int) error {
@@ -178,27 +314,55 @@ func (m *mac) Brightness(steps int) error {
 	return nil
 }
 
-// Track sends the same system event as the keyboard's media keys.
-func (m *mac) Track(next bool) error {
-	if !axProcessTrusted() {
-		return errors.New("allow your terminal app under Privacy & Security > Accessibility")
-	}
-	key := 18 // NX_KEYTYPE_PREVIOUS
-	if next {
-		key = 17 // NX_KEYTYPE_NEXT
-	}
-	pool := objc.ID(objc.GetClass("NSAutoreleasePool")).Send(objc.RegisterName("new"))
-	defer pool.Send(objc.RegisterName("drain"))
-	sel := objc.RegisterName("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:")
-	for _, state := range []int{0xA, 0xB} { // down, up
-		ev := objc.Send[objc.ID](objc.ID(objc.GetClass("NSEvent")), sel,
-			uint(14), point{}, uint(state<<8), float64(0), int(0), uintptr(0), int16(8), key<<16|state<<8, int(-1))
-		if ev == 0 {
-			return errors.New("could not create media key event")
+// Level, Muted and Aspect are optional extras for the UI; see ui.go.
+func (m *mac) Level(action string) (float64, bool) {
+	switch action {
+	case "volume", "mic":
+		d, err := defaultDevice(action == "mic")
+		if err != nil {
+			return 0, false
 		}
-		cgEventPost(0, uintptr(ev.Send(objc.RegisterName("CGEvent"))))
+		v, err := d.level()
+		return float64(v), err == nil
+	case "brightness":
+		var v float32
+		e := dsGetBrightness(cgMainDisplay(), &v)
+		return float64(v), e == 0
+	}
+	return 0, false
+}
+
+func (m *mac) Aspect() float64 {
+	list := mtDeviceCreateList()
+	if list == 0 {
+		return 0
+	}
+	defer cfRelease(list)
+	var w, h int32
+	if cfArrayGetCount(list) == 0 || mtDimensions(cfArrayGetValue(list, 0), &w, &h) != 0 || w <= 0 || h <= 0 {
+		return 0
+	}
+	return float64(w) / float64(h)
+}
+
+func (m *mac) OpenApp(name string) error {
+	if exec.Command("open", "-a", name).Run() != nil {
+		return fmt.Errorf("no app called %s", name)
 	}
 	return nil
+}
+
+func (m *mac) RunShortcut(name string) error {
+	if exec.Command("shortcuts", "run", name).Run() != nil {
+		return fmt.Errorf("%s did not run", name)
+	}
+	return nil
+}
+
+// Track is left out on macOS on purpose: sending media keys needs the
+// Accessibility permission, which would let the terminal control the whole Mac.
+func (m *mac) Track(next bool) error {
+	return errors.New("track skipping is not available on macOS")
 }
 
 func (m *mac) HoldCursor() {

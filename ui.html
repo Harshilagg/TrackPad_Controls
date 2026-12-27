@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>padzones</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect x='1' y='3' width='14' height='10' rx='2.5' fill='%23777'/><rect x='12' y='3' width='3' height='10' rx='1.5' fill='%232f7de1'/></svg>">
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#eceef0, #17191b);
+  --panel: light-dark(#f8f9fa, #1f2225);
+  --pad: light-dark(#dde0e3, #282c2f);
+  --line: light-dark(#c6cacf, #3b4045);
+  --text: light-dark(#1b1e21, #e9ebed);
+  --dim: light-dark(#5a6168, #9ba2a9);
+  --volume: light-dark(#1f6fd6, #5aa2f7);
+  --brightness: light-dark(#b26a00, #efae45);
+  --mic: light-dark(#a83b7e, #ec86bf);
+  --track: light-dark(#0b7f69, #46c2a7);
+  --bad: light-dark(#b3261e, #ff8f85);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0; min-height: 100vh; background: var(--bg); color: var(--text);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+button, input, select { font: inherit; color: inherit; }
+button, select, input[type=range], input[type=checkbox] { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--volume); outline-offset: 2px; }
+
+header { display: flex; align-items: center; gap: 16px; padding: 16px 24px; }
+h1 { font-size: 15px; font-weight: 600; margin: 0; }
+#modeNote { color: var(--dim); margin-right: auto; }
+.seg { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--pad); }
+.seg button { border: 0; background: none; padding: 4px 14px; border-radius: 6px; }
+.seg button[aria-pressed=true] { background: var(--panel); box-shadow: 0 1px 2px #0003; }
+
+main { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 24px; padding: 8px 24px 24px; align-items: start; }
+.stage { max-width: calc((100vh - 170px) * var(--aspect, 1.5)); width: 100%; margin: 0 auto; }
+#pad {
+  position: relative; aspect-ratio: var(--aspect, 1.5); overflow: hidden;
+  background: var(--pad); border: 1px solid var(--line); border-radius: 18px;
+  touch-action: none; user-select: none; -webkit-user-select: none;
+}
+#pad canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+#hint { position: absolute; inset: 0; display: grid; place-items: center; color: var(--dim); pointer-events: none; }
+.volume { --c: var(--volume); } .brightness { --c: var(--brightness); } .mic { --c: var(--mic); } .track { --c: var(--track); }
+.zone {
+  position: absolute; overflow: hidden; cursor: move;
+  background: color-mix(in srgb, var(--c) 13%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 35%, transparent);
+}
+.zone.selected { box-shadow: inset 0 0 0 2px var(--c); }
+.zone.active { background: color-mix(in srgb, var(--c) 30%, transparent); }
+.zone.disabled { background: none; opacity: .6; }
+.zone .fill { position: absolute; background: color-mix(in srgb, var(--c) 32%, transparent); }
+.zone.muted .fill { opacity: .35; }
+.zone.active .fill { background: color-mix(in srgb, var(--c) 65%, transparent); }
+.zone span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 12px; white-space: nowrap; }
+.zone.tall span { writing-mode: vertical-rl; transform: rotate(180deg); }
+
+#readout { display: flex; justify-content: space-between; gap: 16px; padding: 12px 4px 0; min-height: 34px; color: var(--dim); font-variant-numeric: tabular-nums; }
+#last { color: var(--text); text-align: right; }
+.error { color: var(--bad) !important; }
+
+aside { background: var(--panel); border-radius: 12px; padding: 16px; }
+h2 { font-size: 13px; font-weight: 600; margin: 0 0 8px; }
+#list { display: grid; gap: 2px; margin: 0 -8px 8px; }
+#list button { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: none; border-radius: 6px; padding: 6px 8px; text-align: left; }
+#list button:hover { background: color-mix(in srgb, var(--pad) 50%, transparent); }
+#list button[aria-pressed=true] { background: var(--pad); }
+#list i { flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--c); }
+#list b { font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#list small { margin-left: auto; color: var(--dim); font-size: 12px; white-space: nowrap; }
+.plain { border: 1px solid var(--line); background: none; border-radius: 6px; padding: 4px 10px; }
+.plain:hover { background: var(--pad); }
+section { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 16px; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 34px; }
+.row > :last-child:not(input[type=checkbox]) { width: 168px; flex: none; }
+input[type=text], input[type=number], select { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; min-width: 0; }
+input[type=range] { accent-color: var(--volume); min-width: 0; flex: 1; }
+input[type=checkbox] { accent-color: var(--volume); width: 16px; height: 16px; margin: 0; }
+.slider { display: flex; align-items: center; gap: 8px; }
+output { width: 56px; flex: none; white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; color: var(--dim); }
+fieldset { border: 0; padding: 0; margin: 8px 0 12px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+fieldset label { font-size: 12px; color: var(--dim); }
+fieldset input { width: 100%; color: var(--text); font-size: 14px; }
+#foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 12px; }
+#saved { color: var(--dim); font-size: 12px; overflow-wrap: anywhere; margin: 12px 0 0; }
+
+@media (max-width: 860px) {
+  main { grid-template-columns: minmax(0, 1fr); padding: 8px 16px 16px; }
+  header { padding: 12px 16px; flex-wrap: wrap; }
+  .stage { max-width: none; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>padzones</h1>
+  <span id="modeNote" role="status">Connecting…</span>
+  <div class="seg" id="mode" role="group" aria-label="Mode">
+    <button data-mode="live">On</button><button data-mode="test">Test</button><button data-mode="off">Off</button>
+  </div>
+</header>
+<main>
+  <div class="stage">
+    <div id="pad">
+      <div id="hint">Touch your trackpad</div>
+      <canvas id="ink"></canvas>
+    </div>
+    <div id="readout"><span id="where">No fingers</span><span id="last" role="status"></span></div>
+  </div>
+  <aside>
+    <h2>Areas</h2>
+    <div id="list"></div>
+    <button class="plain" id="add">Add area</button>
+    <section id="editor" hidden>
+      <label class="row">Name <input type="text" id="name" maxlength="40"></label>
+      <label class="row">Controls
+        <select id="action"><option value="volume">Volume</option><option value="brightness">Brightness</option><option value="mic">Microphone</option><option value="track" hidden>Track</option></select></label>
+      <label class="row">Slide
+        <select id="axis"><option value="vertical">Up and down</option><option value="horizontal">Left and right</option></select></label>
+      <label class="row">Double-tap
+        <select id="doubleTap"><option value="">Does nothing</option><option value="mute">Mutes sound</option><option value="mic-mute">Mutes microphone</option><option value="open">Opens app or site</option><option value="shortcut">Runs a Shortcut</option></select></label>
+      <label class="row" id="targetRow"><span id="targetLabel"></span> <input type="text" id="target" maxlength="500" spellcheck="false" autocapitalize="off"></label>
+      <label class="row">Sensitivity
+        <span class="slider"><input type="range" id="sensitivity" min="0.25" max="4" step="0.25"><output id="sensitivityOut"></output></span></label>
+      <label class="row">Reverse direction <input type="checkbox" id="invert"></label>
+      <label class="row">Enabled <input type="checkbox" id="enabled"></label>
+      <fieldset aria-label="Position in percent">
+        <label>Left % <input type="number" id="left" min="0" max="98" step="any"></label>
+        <label>Bottom % <input type="number" id="bottom" min="0" max="98" step="any"></label>
+        <label>Width % <input type="number" id="width" min="2" max="100" step="any"></label>
+        <label>Height % <input type="number" id="height" min="2" max="100" step="any"></label>
+      </fieldset>
+      <button class="plain" id="remove">Remove area</button>
+    </section>
+    <section>
+      <label class="row">Hold pointer while sliding <input type="checkbox" id="freeze"></label>
+      <label class="row" id="showRow">Show level on screen <input type="checkbox" id="showLevels"></label>
+      <label class="row">Pause after typing
+        <span class="slider"><input type="range" id="guard" min="0" max="1500" step="50"><output id="guardOut"></output></span></label>
+      <div id="foot"><button class="plain" id="reset">Restore defaults</button></div>
+      <p id="saved" role="status"></p>
+    </section>
+  </aside>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const pad = $('pad'), ink = $('ink'), ctx = ink.getContext('2d');
+const MIN = 0.02, TRAIL_MS = 600;
+const LABEL = { volume: 'Volume', brightness: 'Brightness', mic: 'Microphone', track: 'Track' };
+const NOTE = { live: 'Slides change your Mac', test: 'Slides are shown, nothing changes', off: 'Paused' };
+if (!/Mac/.test(navigator.platform)) NOTE.live = 'Slides change your computer';
+
+let conf, defaults, path, mode, selected = 0, active = -1, levels = {}, muted = {}, online = false;
+let zoneEls = [];
+
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const round = v => Math.round(v * 1000) / 1000;
+
+async function put(url, body) {
+  const r = await fetch(url, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!r.ok) throw new Error((await r.text()).trim());
+  return r.json();
+}
+
+// ---- saving: one request at a time, always ending on the newest settings
+let dirty = false, saving = false, timer;
+function changed() { dirty = true; clearTimeout(timer); timer = setTimeout(save, 200); }
+async function save() {
+  if (saving || !dirty) return;
+  saving = true; dirty = false;
+  try {
+    await put('/api/config', conf);
+    say('Saved to ' + path.split(/[\\/]/).pop()); $('saved').title = path;
+  } catch (e) {
+    say('Not saved: ' + e.message, true);
+  }
+  saving = false;
+  if (dirty) save();
+}
+function say(text, bad) { $('saved').textContent = text; $('saved').classList.toggle('error', !!bad); }
+
+// ---- drawing the areas
+function drawZones() {
+  zoneEls.forEach(z => z.remove());
+  zoneEls = conf.zones.map((z, i) => {
+    const el = document.createElement('div');
+    const fill = document.createElement('div'), label = document.createElement('span');
+    fill.className = 'fill';
+    el.append(fill, label);
+    el.dataset.i = i;
+    pad.insertBefore(el, ink);
+    return el;
+  });
+  $('list').replaceChildren(...conf.zones.map((z, i) => {
+    const b = document.createElement('button');
+    b.append(document.createElement('i'), document.createElement('b'), document.createElement('small'));
+    b.onclick = () => select(i);
+    return b;
+  }));
+  refresh();
+}
+
+function refresh() {
+  conf.zones.forEach((z, i) => {
+    const el = zoneEls[i], w = z.x1 - z.x0, h = z.y1 - z.y0;
+    const tall = h * pad.clientHeight > w * pad.clientWidth;
+    el.className = ['zone', z.action, tall && 'tall', z.disabled && 'disabled', i === selected && 'selected', i === active && 'active', muted[z.action] && 'muted'].filter(Boolean).join(' ');
+    Object.assign(el.style, { left: z.x0 * 100 + '%', bottom: z.y0 * 100 + '%', width: w * 100 + '%', height: h * 100 + '%' });
+    const level = levels[z.action], fill = el.firstChild, known = level !== undefined && !z.disabled;
+    const pct = (known ? level * 100 : 0) + '%', vertical = z.axis === 'vertical';
+    Object.assign(fill.style, {
+      width: vertical ? '100%' : pct, height: vertical ? pct : '100%',
+      left: !vertical && z.invert ? 'auto' : 0, right: !vertical && z.invert ? 0 : 'auto',
+      bottom: vertical && z.invert ? 'auto' : 0, top: vertical && z.invert ? 0 : 'auto',
+    });
+    const value = muted[z.action] ? ' muted' : level === undefined ? '' : ' ' + Math.round(level * 100) + '%';
+    el.lastChild.textContent = LABEL[z.action] + value;
+
+    const row = $('list').children[i];
+    row.className = z.action;
+    row.setAttribute('aria-pressed', i === selected);
+    row.children[1].textContent = z.name || 'Unnamed';
+    row.children[2].textContent = z.disabled ? 'Disabled' : LABEL[z.action];
+  });
+}
+
+function setValue(id, v) { if (document.activeElement !== $(id)) $(id).value = v; }
+function fillForm() {
+  const z = conf.zones[selected];
+  $('editor').hidden = !z;
+  if (z) {
+    setValue('name', z.name);
+    $('action').value = z.action; $('axis').value = z.axis; $('doubleTap').value = z.doubleTap || '';
+    $('targetRow').hidden = z.doubleTap !== 'open' && z.doubleTap !== 'shortcut';
+    $('targetLabel').textContent = z.doubleTap === 'shortcut' ? 'Shortcut name' : 'Open';
+    $('target').placeholder = z.doubleTap === 'shortcut' ? 'Exact name' : 'Notes or https://…';
+    setValue('target', z.target || '');
+    $('sensitivity').value = z.sensitivity; $('sensitivityOut').value = round(z.sensitivity) + '×';
+    $('invert').checked = z.invert; $('enabled').checked = !z.disabled;
+    const pct = v => Math.round(v * 1000) / 10;
+    setValue('left', pct(z.x0)); setValue('bottom', pct(z.y0));
+    setValue('width', pct(z.x1 - z.x0)); setValue('height', pct(z.y1 - z.y0));
+  }
+  $('freeze').checked = conf.freezePointer; $('showLevels').checked = conf.showLevels;
+  $('guard').value = conf.typingGuardMs; $('guardOut').value = conf.typingGuardMs + ' ms';
+}
+function select(i) { document.activeElement?.blur(); selected = i; refresh(); fillForm(); }
+function edited() { refresh(); fillForm(); changed(); }
+
+// ---- settings form
+const bind = (id, event, apply) => $(id).addEventListener(event, () => { apply(conf.zones[selected], $(id)); edited(); });
+bind('name', 'input', (z, el) => z.name = el.value);
+bind('action', 'change', (z, el) => z.action = el.value);
+bind('axis', 'change', (z, el) => z.axis = el.value);
+bind('doubleTap', 'change', (z, el) => z.doubleTap = el.value);
+bind('target', 'input', (z, el) => z.target = el.value);
+bind('sensitivity', 'input', (z, el) => z.sensitivity = +el.value);
+bind('invert', 'change', (z, el) => z.invert = el.checked);
+bind('enabled', 'change', (z, el) => z.disabled = !el.checked);
+bind('freeze', 'change', (_, el) => conf.freezePointer = el.checked);
+bind('showLevels', 'change', (_, el) => conf.showLevels = el.checked);
+bind('guard', 'input', (_, el) => conf.typingGuardMs = +el.value);
+for (const id of ['left', 'bottom', 'width', 'height']) $(id).addEventListener('change', () => {
+  const z = conf.zones[selected], v = $(id).valueAsNumber / 100;
+  if (!Number.isNaN(v)) {
+    const w = z.x1 - z.x0, h = z.y1 - z.y0;
+    if (id === 'left') { z.x0 = round(clamp(v, 0, 1 - w)); z.x1 = round(z.x0 + w); }
+    if (id === 'bottom') { z.y0 = round(clamp(v, 0, 1 - h)); z.y1 = round(z.y0 + h); }
+    if (id === 'width') z.x1 = round(clamp(z.x0 + v, z.x0 + MIN, 1));
+    if (id === 'height') z.y1 = round(clamp(z.y0 + v, z.y0 + MIN, 1));
+  }
+  $(id).blur();
+  edited();
+});
+$('add').onclick = () => {
+  conf.zones.push({ name: 'New area', x0: .4, y0: .35, x1: .6, y1: .65, axis: 'vertical', action: 'volume', sensitivity: 1, invert: false });
+  selected = conf.zones.length - 1;
+  drawZones(); fillForm(); changed();
+};
+$('remove').onclick = () => {
+  if (!confirm(`Remove "${conf.zones[selected].name || 'Unnamed'}"?`)) return;
+  conf.zones.splice(selected, 1);
+  selected = Math.max(0, selected - 1);
+  drawZones(); fillForm(); changed();
+};
+$('reset').onclick = () => {
+  if (!confirm('Replace all areas and settings with the defaults?')) return;
+  conf = structuredClone(defaults); selected = 0;
+  drawZones(); fillForm(); changed();
+};
+$('mode').onclick = async e => {
+  const m = e.target.dataset.mode;
+  if (!m) return;
+  try { await put('/api/mode', { mode: m }); mode = m; showMode(); }
+  catch (err) { say('Could not switch mode: ' + err.message, true); }
+};
+function showMode() {
+  for (const b of $('mode').children) b.setAttribute('aria-pressed', b.dataset.mode === mode);
+  $('modeNote').textContent = online ? NOTE[mode] : 'Not connected. Start padzones again.';
+  $('modeNote').classList.toggle('error', !online);
+}
+
+// ---- move an area, or drag one of its edges to resize
+let drag;
+function grip(e, i) {
+  const r = zoneEls[i].getBoundingClientRect();
+  const near = (size) => Math.min(8, size / 4), gx = near(r.width), gy = near(r.height);
+  return { l: e.clientX - r.left < gx, r: r.right - e.clientX < gx, t: e.clientY - r.top < gy, b: r.bottom - e.clientY < gy };
+}
+function cursorFor(g) {
+  if ((g.l && g.t) || (g.r && g.b)) return 'nwse-resize';
+  if ((g.r && g.t) || (g.l && g.b)) return 'nesw-resize';
+  return g.l || g.r ? 'ew-resize' : g.t || g.b ? 'ns-resize' : 'move';
+}
+pad.addEventListener('pointerdown', e => {
+  const el = e.target.closest('.zone');
+  if (!el || e.button !== 0) return;
+  const i = +el.dataset.i;
+  select(i);
+  drag = { g: grip(e, i), x: e.clientX, y: e.clientY, z: { ...conf.zones[i] } };
+  pad.setPointerCapture(e.pointerId);
+});
+pad.addEventListener('pointermove', e => {
+  if (!drag) {
+    const el = e.target.closest('.zone');
+    if (el) el.style.cursor = cursorFor(grip(e, +el.dataset.i));
+    return;
+  }
+  const r = pad.getBoundingClientRect(), o = drag.z, g = drag.g, z = conf.zones[selected];
+  let dx = (e.clientX - drag.x) / r.width, dy = -(e.clientY - drag.y) / r.height;
+  if (!(g.l || g.r || g.t || g.b)) {
+    dx = clamp(dx, -o.x0, 1 - o.x1); dy = clamp(dy, -o.y0, 1 - o.y1);
+    Object.assign(z, { x0: round(o.x0 + dx), x1: round(o.x1 + dx), y0: round(o.y0 + dy), y1: round(o.y1 + dy) });
+  } else {
+    if (g.l) z.x0 = round(clamp(o.x0 + dx, 0, o.x1 - MIN));
+    if (g.r) z.x1 = round(clamp(o.x1 + dx, o.x0 + MIN, 1));
+    if (g.b) z.y0 = round(clamp(o.y0 + dy, 0, o.y1 - MIN));
+    if (g.t) z.y1 = round(clamp(o.y1 + dy, o.y0 + MIN, 1));
+  }
+  drag.moved = true;
+  refresh(); fillForm();
+});
+// Save on release, so the engine is not reconfigured under the dragging finger.
+const drop = () => { if (drag?.moved) changed(); drag = null; };
+pad.addEventListener('pointerup', drop);
+pad.addEventListener('pointercancel', drop);
+
+// ---- fingers and their trails
+let touches = [], trails = new Map(), raf = 0;
+function onFrame(f) {
+  const now = performance.now();
+  touches = f.touches;
+  for (const [id, x, y] of touches) {
+    // A finger that lifts and lands again starts a new trail even if its id is reused.
+    let t = trails.get(id);
+    if (!t || t.done) { if (t) trails.set('old' + now + id, t); trails.set(id, t = { pts: [] }); }
+    t.pts.push([x, y, now]);
+  }
+  for (const [id, t] of trails) if (!touches.some(p => p[0] === id)) t.done = true;
+  $('hint').hidden = true;
+  $('where').textContent = touches.length === 0 ? 'No fingers'
+    : touches.length === 1 ? `1 finger at ${Math.round(touches[0][1] * 100)}% across, ${Math.round(touches[0][2] * 100)}% up`
+    : `${touches.length} fingers`;
+  if (f.active !== active) { active = f.active; if (conf) refresh(); }
+  raf ||= requestAnimationFrame(paint);
+}
+function paint() {
+  raf = 0;
+  const w = pad.clientWidth, h = pad.clientHeight, d = devicePixelRatio || 1, now = performance.now();
+  if (ink.width !== Math.round(w * d) || ink.height !== Math.round(h * d)) { ink.width = Math.round(w * d); ink.height = Math.round(h * d); }
+  ctx.setTransform(d, 0, 0, d, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const color = getComputedStyle(pad).color;
+  ctx.strokeStyle = ctx.fillStyle = color;
+  ctx.lineCap = 'butt';
+  for (const [id, t] of trails) {
+    t.pts = t.pts.filter((p, i) => now - p[2] < TRAIL_MS || (!t.done && i === t.pts.length - 1));
+    if (!t.pts.length) { trails.delete(id); continue; }
+    for (let i = 1; i < t.pts.length; i++) {
+      const a = t.pts[i - 1], b = t.pts[i], life = clamp(1 - (now - b[2]) / TRAIL_MS, 0, 1);
+      ctx.globalAlpha = life * .5; ctx.lineWidth = 2 + life * 8;
+      ctx.beginPath(); ctx.moveTo(a[0] * w, (1 - a[1]) * h); ctx.lineTo(b[0] * w, (1 - b[1]) * h); ctx.stroke();
+    }
+  }
+  const r = Math.max(12, w * .028);
+  for (const [, x, y] of touches) {
+    ctx.beginPath(); ctx.arc(x * w, (1 - y) * h, r, 0, 7);
+    ctx.globalAlpha = .25; ctx.fill();
+    ctx.globalAlpha = .9; ctx.lineWidth = 2; ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  if (trails.size) raf = requestAnimationFrame(paint);
+}
+
+// ---- what just happened
+let tally, tallyTimer, pendingMute;
+function note(text, bad) { $('last').textContent = text; $('last').classList.toggle('error', !!bad); }
+function onAction(a) {
+  if (a.action === 'open' || a.action === 'shortcut') {
+    note((a.action === 'open' ? 'Open ' : 'Shortcut ') + (a.target || '') + (a.error ? ': ' + a.error : '') + (a.test ? ' (test)' : ''), a.error);
+    return;
+  }
+  const mutes = { mute: 'volume', 'mic-mute': 'mic' }[a.action];
+  if (mutes) {
+    // The new state arrives in the status event right after this one.
+    pendingMute = a.error || a.test ? null : mutes;
+    if (!pendingMute) note((mutes === 'mic' ? 'Mute microphone' : 'Mute sound') + (a.error ? ': ' + a.error : ' (test)'), a.error);
+    return;
+  }
+  if (!tally || tally.action !== a.action) tally = { action: a.action, steps: 0 };
+  tally.steps += a.steps;
+  let text;
+  if (a.error) text = `${LABEL[a.action]}: ${a.error}`;
+  else if (a.action === 'track') text = a.steps > 0 ? 'Next track' : 'Previous track';
+  else text = `${LABEL[a.action]} ${tally.steps > 0 ? '+' : tally.steps < 0 ? '−' : ''}${Math.abs(tally.steps * 2)}%`;
+  note(text + (a.test ? ' (test)' : ''), a.error);
+  clearTimeout(tallyTimer);
+  tallyTimer = setTimeout(() => tally = null, 800);
+}
+
+async function load() {
+  if (dirty || saving || drag) return;
+  const s = await (await fetch('/api/state')).json();
+  if (dirty || saving || drag) return;
+  const same = conf && JSON.stringify(conf) === JSON.stringify(s.config);
+  ({ defaults, path, mode } = s);
+  $('showRow').hidden = !s.overlay;
+  for (const o of document.querySelectorAll('option[value^=mic]')) o.hidden = !s.mic;
+  document.querySelector('option[value=shortcut]').hidden = !s.shortcuts;
+  document.documentElement.style.setProperty('--aspect', s.aspect);
+  if (!same) {
+    conf = s.config;
+    selected = clamp(selected, 0, Math.max(0, conf.zones.length - 1));
+    drawZones(); fillForm();
+  }
+  showMode();
+}
+
+const events = new EventSource('/api/events');
+events.onopen = () => { online = true; load().catch(() => {}); };
+events.onerror = () => { online = false; onFrame({ touches: [], active: -1 }); showMode(); };
+events.addEventListener('frame', e => onFrame(JSON.parse(e.data)));
+events.addEventListener('action', e => onAction(JSON.parse(e.data)));
+events.addEventListener('status', e => {
+  const s = JSON.parse(e.data);
+  levels = s.levels; muted = s.muted;
+  if (pendingMute) { note(`${pendingMute === 'mic' ? 'Microphone' : 'Sound'} ${muted[pendingMute] ? 'muted' : 'on'}`); pendingMute = null; }
+  if (conf && s.mode !== mode) { mode = s.mode; showMode(); } // switched from the menu bar
+  if (conf) refresh();
+});
+addEventListener('focus', () => load().catch(() => {}));
+addEventListener('resize', () => { if (conf) refresh(); raf ||= requestAnimationFrame(paint); });
+</script>
+</body>
+</html>

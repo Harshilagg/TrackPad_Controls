@@ -16,6 +16,7 @@ import (
 var (
 	user32 = syscall.NewLazyDLL("user32.dll")
 	hid    = syscall.NewLazyDLL("hid.dll")
+	shell  = syscall.NewLazyDLL("shell32.dll")
 	kernel = syscall.NewLazyDLL("kernel32.dll")
 
 	pRegisterClass   = user32.NewProc("RegisterClassExW")
@@ -30,6 +31,7 @@ var (
 	pKeybdEvent      = user32.NewProc("keybd_event")
 	pClipCursor      = user32.NewProc("ClipCursor")
 	pGetCursorPos    = user32.NewProc("GetCursorPos")
+	pShellExecute    = shell.NewProc("ShellExecuteW")
 	pGetModule       = kernel.NewProc("GetModuleHandleW")
 	pGetCaps         = hid.NewProc("HidP_GetCaps")
 	pGetValueCaps    = hid.NewProc("HidP_GetValueCaps")
@@ -275,7 +277,9 @@ func (w *win) input(h uintptr) {
 	b := unsafe.Slice((*byte)(unsafe.Pointer(&w.buf[0])), int(size))
 	hdr := (*rawHeader)(unsafe.Pointer(&b[0]))
 	if hdr.Type == rimKeyboard { // only WHEN a key was pressed, never which one
-		w.lastType.Store(time.Now().UnixNano())
+		if hdr.Device != 0 { // keys sent by programs, such as our volume keys, have no device
+			w.lastType.Store(time.Now().UnixNano())
+		}
 		return
 	}
 	pad := w.pads[hdr.Device]
@@ -344,6 +348,33 @@ func (w *win) Volume(steps int) error {
 	}
 	return nil
 }
+
+func (w *win) Mic(int) error { return errors.New("microphone level is not supported on Windows yet") }
+
+func (w *win) ToggleMute(mic bool) error {
+	if mic {
+		return errors.New("microphone mute is not supported on Windows yet")
+	}
+	tapKey(0xAD)
+	return nil
+}
+
+// OpenApp finds names the way the Start menu's Run box does, such as notepad.
+func (w *win) OpenApp(name string) error {
+	verb, _ := syscall.UTF16PtrFromString("open")
+	file, err := syscall.UTF16PtrFromString(name)
+	if err != nil {
+		return err
+	}
+	const showNormal = 1
+	r, _, _ := pShellExecute.Call(0, uintptr(unsafe.Pointer(verb)), uintptr(unsafe.Pointer(file)), 0, 0, showNormal)
+	if r <= 32 {
+		return fmt.Errorf("could not open %s (%d)", name, r)
+	}
+	return nil
+}
+
+func (w *win) RunShortcut(string) error { return errors.New("Shortcuts are only on a Mac") }
 
 func (w *win) Track(next bool) error {
 	if next {

@@ -248,3 +248,7 @@ func (l *linux) HoldCursor() {}
 func (l *linux) FreeCursor() {}
 
 func (l *linux) SinceTyping() time.Duration { return time.Since(time.Unix(0, l.lastType.Load())) }
+
+func startedAsApp() bool { return false } // there is no packaged app for Linux
+
+func showAlert(string) {}

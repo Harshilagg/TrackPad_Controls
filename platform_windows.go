@@ -128,6 +128,8 @@ type win struct {
 
 	psMu sync.Mutex
 	ps   io.WriteCloser
+
+	tray *tray // nil with -monitor
 }
 
 func newPlatform() (Platform, error) {
@@ -282,7 +284,11 @@ func (w *win) input(h uintptr) {
 		}
 		return
 	}
-	pad := w.pads[hdr.Device]
+	pad, known := w.pads[hdr.Device]
+	if hdr.Type == rimHID && !known { // the pad can come back as a new device after sleep
+		pad = openPad(hdr.Device)
+		w.pads[hdr.Device] = pad
+	}
 	if hdr.Type != rimHID || pad == nil || len(b) < int(hs)+8 {
 		return
 	}
@@ -303,6 +309,8 @@ func (w *win) Run(onFrame func([]Touch)) error {
 		WndProc: syscall.NewCallback(func(hwnd, msg, wp, lp uintptr) uintptr {
 			if uint32(msg) == wmInput {
 				w.input(lp)
+			} else if w.tray != nil && w.tray.message(hwnd, uint32(msg), lp) {
+				return 0
 			}
 			r, _, _ := pDefWindowProc.Call(hwnd, msg, wp, lp)
 			return r
@@ -311,8 +319,13 @@ func (w *win) Run(onFrame func([]Touch)) error {
 	if r, _, err := pRegisterClass.Call(uintptr(unsafe.Pointer(&wc))); r == 0 {
 		return fmt.Errorf("RegisterClassEx: %w", err)
 	}
-	messageOnly := ^uintptr(2) // HWND_MESSAGE (-3)
-	hwnd, _, err := pCreateWindow.Call(0, uintptr(unsafe.Pointer(name)), 0, 0, 0, 0, 0, 0, messageOnly, 0, inst, 0)
+	if pSetDPIContext.Find() == nil {
+		systemAware := ^uintptr(1) // DPI_AWARENESS_CONTEXT_SYSTEM_AWARE (-2)
+		pSetDPIContext.Call(systemAware)
+	}
+	// Never shown. Not a message-only window, because those miss TaskbarCreated.
+	const popup, toolWindow = 0x80000000, 0x80
+	hwnd, _, err := pCreateWindow.Call(toolWindow, uintptr(unsafe.Pointer(name)), 0, popup, 0, 0, 0, 0, 0, 0, inst, 0)
 	if hwnd == 0 {
 		return fmt.Errorf("CreateWindowEx: %w", err)
 	}
@@ -320,6 +333,9 @@ func (w *win) Run(onFrame func([]Touch)) error {
 	devs := []rawDevice{{pageDigit, usageTouchpd, inputSink, hwnd}, {pageDesktop, 0x06, inputSink, hwnd}}
 	if r, _, err := pRegisterRaw.Call(uintptr(unsafe.Pointer(&devs[0])), uintptr(len(devs)), unsafe.Sizeof(devs[0])); r == 0 {
 		return fmt.Errorf("RegisterRawInputDevices: %w", err)
+	}
+	if w.tray != nil {
+		w.tray.start(hwnd, inst, name)
 	}
 	var msg [8]uint64 // larger than MSG
 	for {
@@ -349,11 +365,9 @@ func (w *win) Volume(steps int) error {
 	return nil
 }
 
-func (w *win) Mic(int) error { return errors.New("microphone level is not supported on Windows yet") }
-
 func (w *win) ToggleMute(mic bool) error {
 	if mic {
-		return errors.New("microphone mute is not supported on Windows yet")
+		return toggleMicMute()
 	}
 	tapKey(0xAD)
 	return nil
@@ -406,7 +420,7 @@ func (w *win) Brightness(steps int) error {
 	defer w.psMu.Unlock()
 	if w.ps == nil {
 		c := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", brightnessScript)
-		c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+		c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000} // CREATE_NO_WINDOW
 		in, err := c.StdinPipe()
 		if err != nil {
 			return err

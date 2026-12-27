@@ -20,6 +20,13 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./...
       - run: go test -v ./...
+        env:
+          PADZONES_SCREENSHOT: ${{ runner.os == 'Windows' && format('{0}\screen.png', runner.temp) || '' }}
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: windows-screenshot
+          path: ${{ runner.temp }}\screen.png
       - run: go build -o padzones.exe .
         if: runner.os == 'Windows'
       - name: Starts and explains that there is no touchpad

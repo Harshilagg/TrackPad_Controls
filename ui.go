@@ -9,7 +9,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -32,7 +31,7 @@ type (
 	aspecter interface{ Aspect() float64 } // pad width / height, 0 if unknown
 )
 
-// desk is a menu bar item and on-screen level display. Its methods may be
+// desk is a menu bar or taskbar icon and on-screen level display. Its methods may be
 // called from any goroutine.
 type desk interface {
 	ShowLevel(l levelInfo)
@@ -246,7 +245,7 @@ func (a *app) handler(addr string) http.Handler {
 			path = a.path
 		}
 		reply(w, map[string]any{"app": "padzones", "config": c, "defaults": defaultConfig(), "mode": mode,
-			"overlay": a.desk != nil, "mic": hasMic, "shortcuts": runtime.GOOS == "darwin", "aspect": a.aspect, "path": path})
+			"overlay": a.desk != nil, "shortcuts": runtime.GOOS == "darwin", "aspect": a.aspect, "path": path})
 	})
 	mux.HandleFunc("PUT /api/config", func(w http.ResponseWriter, r *http.Request) {
 		b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
@@ -397,14 +396,4 @@ func openBrowser(url string) error {
 	}
 	go c.Wait()
 	return nil
-}
-
-// inAppBundle reports whether we were started as a Mac app, not from a terminal.
-func inAppBundle() bool {
-	exe, err := os.Executable()
-	return err == nil && strings.Contains(exe, ".app/Contents/MacOS/")
-}
-
-func showAlert(text string) {
-	exec.Command("osascript", "-e", "on run a", "-e", `display alert "padzones could not start" message (item 1 of a)`, "-e", "end run", text).Run()
 }

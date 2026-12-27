@@ -32,6 +32,17 @@ or off, open the settings, or quit. The settings page opens by itself only the
 first time. You can move `padzones.app` to Applications. A small level display
 appears on screen while you slide.
 
+## Windows app
+
+Download `padzones-windows` from the latest run on the repository's Actions
+page (needs a GitHub sign-in), extract it and double-click `padzones.exe`. It
+is not signed, so Windows may warn about an unknown publisher.
+
+It lives near the clock, with no window to keep open: click the icon to turn it
+on or off, open the settings, or quit. Windows 11 may hide the icon behind the
+`^` arrow; drag it out to keep it in view. The settings page opens by itself
+only the first time. Double-clicking `padzones.exe` again also opens it.
+
 ## Run from a terminal
 
 Needs [Go 1.25+](https://go.dev/dl/). No C compiler required.
@@ -87,8 +98,7 @@ a method to `Platform` in `main.go` and each `platform_*.go`, a case in `run` in
 `main.go`, and an option in `ui.html`.
 
 Ideas that are not built yet: keyboard backlight, switching sound output,
-turning the display off, different areas per app, start at login, a tray icon
-and microphone control on Windows.
+turning the display off, different areas per app, start at login.
 
 ## Settings file
 
@@ -132,10 +142,11 @@ only changes the microphone level and never records.
 devices > Touchpad: it should say "Your PC has a precision touchpad". Older
 Synaptics or ELAN pads with vendor drivers will not work.
 
-Runs in a console window: keep it open, and press Ctrl+C to stop. Microphone
-control, the tray icon and level readings in the settings window are not
-supported on Windows yet. Every change is built and tested on Windows by GitHub
-Actions, but those machines have no touchpad.
+Microphone level changes the default microphone; muting also mutes the one
+Windows uses for calls. Neither records anything. Windows shows its own volume
+display, so padzones only adds one for the microphone. The settings window
+cannot show the brightness level. Every change is built and tested on Windows by
+GitHub Actions, but those machines have no touchpad.
 
 **Linux (64-bit).** Needs read access to `/dev/input`:
 

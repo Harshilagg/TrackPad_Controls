@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 )
 
 // Zone is a rectangle on the pad. (0,0) is bottom-left, (1,1) is top-right.
@@ -44,16 +43,7 @@ func (z Zone) along(t Touch) float64 {
 var defaultZones = []Zone{
 	{Name: "right edge", X0: 0.95, Y0: 0, X1: 1, Y1: 1, Axis: "vertical", Action: "volume", Sensitivity: 1, DoubleTap: "mute"},
 	{Name: "left edge", X0: 0, Y0: 0, X1: 0.05, Y1: 1, Axis: "vertical", Action: "brightness", Sensitivity: 1},
-}
-
-// Windows has no microphone support yet, so do not offer an area that cannot work.
-const hasMic = runtime.GOOS != "windows"
-
-func init() {
-	if hasMic {
-		defaultZones = append(defaultZones, Zone{Name: "top edge", X0: 0, Y0: 0.93, X1: 1, Y1: 1,
-			Axis: "horizontal", Action: "mic", Sensitivity: 1, DoubleTap: "mic-mute"})
-	}
+	{Name: "top edge", X0: 0, Y0: 0.93, X1: 1, Y1: 1, Axis: "horizontal", Action: "mic", Sensitivity: 1, DoubleTap: "mic-mute"},
 }
 
 // Config is everything the settings UI can change.

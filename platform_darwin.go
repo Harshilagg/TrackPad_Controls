@@ -11,6 +11,8 @@ import (
 	"unsafe"
 
 	"github.com/ebitengine/purego"
+	"os"
+	"strings"
 )
 
 // mtTouch mirrors the undocumented MultitouchSupport contact struct (96 bytes).
@@ -396,3 +398,13 @@ func (m *mac) SinceTyping() time.Duration {
 
 // Fails to compile if the struct drifts from the layout macOS uses.
 var _ [96]byte = [unsafe.Sizeof(mtTouch{})]byte{}
+
+// startedAsApp reports whether we were started as a Mac app, not from a terminal.
+func startedAsApp() bool {
+	exe, err := os.Executable()
+	return err == nil && strings.Contains(exe, ".app/Contents/MacOS/")
+}
+
+func showAlert(text string) {
+	exec.Command("osascript", "-e", "on run a", "-e", `display alert "padzones could not start" message (item 1 of a)`, "-e", "end run", text).Run()
+}
